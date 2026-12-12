@@ -18,17 +18,15 @@ const Color kGreen = Color(0xFF00C853);
 const Color kBgLight = Color(0xFFF4F6F9);
 const Color kBorderGray = Color(0xFFD0D7DE);
 
-const String kStorageAppsKey = 'payvex_apps_fresh_v1';
-const String kStorageUsersKey = 'payvex_users_fresh_v1';
-const String kStorageUserKey = 'payvex_current_user_fresh_v1';
-const String kStorageConfigKey = 'payvex_config_fresh_v1';
+const String kStorageAppsKey = 'payvex_apps_clean_v1';
+const String kStorageUsersKey = 'payvex_users_clean_v1';
+const String kStorageUserKey = 'payvex_current_user_clean_v1';
+const String kStorageConfigKey = 'payvex_config_clean_v1';
 
 const String kAdminName = 'meshack';
 const String kAdminCanonicalPhone = '794363801';
-const String kAdminPassword = '3690';
-
 const double kBaseLoanLimitUsd = 500.0;
-const double kReferralBonusUsd = 0.89;
+const double kReferralBonusUsd = 1.67;
 
 String digitsOnly(String input) => input.replaceAll(RegExp(r'\D'), '');
 
@@ -37,10 +35,9 @@ String canonicalPhone(String input) {
   return d.length >= 9 ? d.substring(d.length - 9) : d;
 }
 
-bool isAdminCredentials(String name, String phone, String password) {
+bool isAdminCredentials(String name, String phone) {
   return name.trim().toLowerCase() == kAdminName &&
-      canonicalPhone(phone) == kAdminCanonicalPhone &&
-      password.trim() == kAdminPassword;
+      canonicalPhone(phone) == kAdminCanonicalPhone;
 }
 
 String referralCodeForPhone(String phone) {
@@ -83,25 +80,6 @@ String? extractReferralCode(String raw) {
   return null;
 }
 
-Future?> pickImageSafe() async {
-  try {
-    final FilePickerResult? res = await FilePicker.platform.pickFiles(
-      type: FileType.image,
-    );
-    if (res == null || res.files.isEmpty) return null;
-    final PlatformFile first = res.files.first;
-    final String name = first.name;
-    final String path = first.path ?? '';
-    if (name.isEmpty && path.isEmpty) return null;
-    return {
-      'name': name.isNotEmpty ? name : path.split('/').last,
-      'path': path,
-    };
-  } catch (_) {
-    return null;
-  }
-}
-
 class HyphenatedDateFormatter extends TextInputFormatter {
   @override
   TextEditingValue formatEditUpdate(
@@ -112,15 +90,13 @@ class HyphenatedDateFormatter extends TextInputFormatter {
     final clamped = raw.length > 8 ? raw.substring(0, 8) : raw;
     final buf = StringBuffer();
     for (int i = 0; i < clamped.length; i++) {
-      if (i == 4 || i == 6) {
-        buf.write('-');
-      }
+      if (i == 4 || i == 6) buf.write('-');
       buf.write(clamped[i]);
     }
-    final formatted = buf.toString();
+    final text = buf.toString();
     return TextEditingValue(
-      text: formatted,
-      selection: TextSelection.collapsed(offset: formatted.length),
+      text: text,
+      selection: TextSelection.collapsed(offset: text.length),
     );
   }
 }
@@ -224,7 +200,6 @@ class UserAccount {
   bool isAdmin;
   ApprovalStatus status;
   String? referredByCode;
-  bool referralRewardClaimed;
   int successfulReferrals;
   double referralEarningsUsd;
 
@@ -236,7 +211,6 @@ class UserAccount {
     this.isAdmin = false,
     this.status = ApprovalStatus.unverifiedPending,
     this.referredByCode,
-    this.referralRewardClaimed = false,
     this.successfulReferrals = 0,
     this.referralEarningsUsd = 0.0,
   });
@@ -251,7 +225,6 @@ class UserAccount {
         'isAdmin': isAdmin,
         'status': status.name,
         'referredByCode': referredByCode,
-        'referralRewardClaimed': referralRewardClaimed,
         'successfulReferrals': successfulReferrals,
         'referralEarningsUsd': referralEarningsUsd,
       };
@@ -268,7 +241,6 @@ class UserAccount {
         orElse: () => ApprovalStatus.unverifiedPending,
       ),
       referredByCode: json['referredByCode'] as String?,
-      referralRewardClaimed: json['referralRewardClaimed'] as bool? ?? false,
       successfulReferrals: (json['successfulReferrals'] as num?)?.toInt() ?? 0,
       referralEarningsUsd:
           (json['referralEarningsUsd'] as num?)?.toDouble() ?? 0.0,
@@ -309,7 +281,6 @@ class LoanApplicationRecord {
   final String selfieFileName;
   final bool agreementAccepted;
   final String pinCode;
-  final String? referredByCode;
   final Map<String, String> extraDetails;
   ApprovalStatus status;
 
@@ -346,7 +317,6 @@ class LoanApplicationRecord {
     required this.selfieFileName,
     required this.agreementAccepted,
     required this.pinCode,
-    this.referredByCode,
     this.extraDetails = const {},
     this.status = ApprovalStatus.submittedPendingReview,
   });
@@ -384,7 +354,6 @@ class LoanApplicationRecord {
         'selfieFileName': selfieFileName,
         'agreementAccepted': agreementAccepted,
         'pinCode': pinCode,
-        'referredByCode': referredByCode,
         'extraDetails': extraDetails,
         'status': status.name,
       };
@@ -426,7 +395,6 @@ class LoanApplicationRecord {
       selfieFileName: json['selfieFileName'] as String? ?? '',
       agreementAccepted: json['agreementAccepted'] as bool? ?? false,
       pinCode: json['pinCode'] as String? ?? '',
-      referredByCode: json['referredByCode'] as String?,
       extraDetails: rawExtra.map((k, v) => MapEntry(k, v?.toString() ?? '')),
       status: ApprovalStatus.values.firstWhere(
         (e) => e.name == json['status'],
@@ -499,66 +467,31 @@ class LocalStore {
     await saveAllUsers(users);
   }
 
-  static Future<bool> creditReferralOnSubmission({
-    required String applicantPhone,
-    required String? refCode,
-  }) async {
-    final cleanCode = extractReferralCode(refCode ?? '');
-    if (cleanCode == null || cleanCode.isEmpty) return false;
-
+  static Future<void> applyReferralReward(String? refCode) async {
+    if (refCode == null || refCode.trim().isEmpty) return;
+    final target = refCode.trim().toUpperCase();
     final users = await loadAllUsers();
     final current = await loadUser();
 
-    final int applicantIdx = users.indexWhere(
-      (u) => canonicalPhone(u.phoneNumber) == canonicalPhone(applicantPhone),
-    );
-
-    if (applicantIdx >= 0 && users[applicantIdx].referralRewardClaimed) {
-      return false;
-    }
-
-    bool credited = false;
+    bool updated = false;
     for (int i = 0; i < users.length; i++) {
-      if (referralCodeForPhone(users[i].phoneNumber).toUpperCase() ==
-          cleanCode.toUpperCase()) {
-        if (canonicalPhone(users[i].phoneNumber) ==
-            canonicalPhone(applicantPhone)) {
-          return false;
-        }
+      if (referralCodeForPhone(users[i].phoneNumber).toUpperCase() == target) {
         users[i].successfulReferrals += 1;
         users[i].referralEarningsUsd += kReferralBonusUsd;
-        credited = true;
-
+        updated = true;
         if (current != null &&
             canonicalPhone(current.phoneNumber) ==
                 canonicalPhone(users[i].phoneNumber)) {
           current.successfulReferrals = users[i].successfulReferrals;
           current.referralEarningsUsd = users[i].referralEarningsUsd;
-          await prefsSaveCurrentOnly(current);
+          await saveUser(current);
         }
         break;
       }
     }
-
-    if (applicantIdx >= 0) {
-      users[applicantIdx].referralRewardClaimed = true;
-      users[applicantIdx].referredByCode = cleanCode;
-      if (current != null &&
-          canonicalPhone(current.phoneNumber) ==
-              canonicalPhone(applicantPhone)) {
-        current.referralRewardClaimed = true;
-        current.referredByCode = cleanCode;
-        await prefsSaveCurrentOnly(current);
-      }
+    if (updated) {
+      await saveAllUsers(users);
     }
-
-    await saveAllUsers(users);
-    return credited;
-  }
-
-  static Future<void> prefsSaveCurrentOnly(UserAccount u) async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(kStorageUserKey, jsonEncode(u.toJson()));
   }
 
   static Future<AppConfig> loadConfig() async {
@@ -669,21 +602,21 @@ class _AuthScreenState extends State<AuthScreen> {
     final phone = _phoneCtrl.text.trim();
     final password = _passwordCtrl.text.trim();
 
-    if (isAdminCredentials(name, phone, password)) {
-      final admin = UserAccount(
-        fullName: name,
-        phoneNumber: phone,
-        password: password,
-        isAdmin: true,
-        status: ApprovalStatus.approved,
-      );
-      await LocalStore.saveUser(admin);
-      if (!mounted) return;
-      await _openHome(admin);
-      return;
-    }
-
     if (_isLogin) {
+      if (isAdminCredentials(name, phone)) {
+        final admin = UserAccount(
+          fullName: name,
+          phoneNumber: phone,
+          password: password,
+          isAdmin: true,
+          status: ApprovalStatus.approved,
+        );
+        await LocalStore.saveUser(admin);
+        if (!mounted) return;
+        await _openHome(admin);
+        return;
+      }
+
       UserAccount? found;
       for (final u in _users) {
         if (canonicalPhone(u.phoneNumber) == canonicalPhone(phone) &&
@@ -735,7 +668,7 @@ class _AuthScreenState extends State<AuthScreen> {
       fullName: name,
       phoneNumber: phone,
       password: password,
-      isAdmin: false,
+      isAdmin: isAdminCredentials(name, phone),
       status: existingApp.isNotEmpty
           ? existingApp.first.status
           : ApprovalStatus.unverifiedPending,
@@ -743,6 +676,10 @@ class _AuthScreenState extends State<AuthScreen> {
     );
 
     await LocalStore.saveUser(newUser);
+    if (validRef != null) {
+      await LocalStore.applyReferralReward(validRef);
+    }
+
     if (!mounted) return;
     await _openHome(newUser);
   }
@@ -768,18 +705,6 @@ class _AuthScreenState extends State<AuthScreen> {
               }
             });
             await LocalStore.saveApps(_apps);
-            await LocalStore.creditReferralOnSubmission(
-              applicantPhone: rec.accountPhone,
-              refCode: rec.referredByCode ?? user.referredByCode,
-            );
-            final updatedMe = await LocalStore.loadUser();
-            if (updatedMe != null && mounted) {
-              setState(() {
-                user.successfulReferrals = updatedMe.successfulReferrals;
-                user.referralEarningsUsd = updatedMe.referralEarningsUsd;
-                user.referralRewardClaimed = updatedMe.referralRewardClaimed;
-              });
-            }
             await LocalStore.saveUser(user);
           },
         ),
@@ -901,7 +826,7 @@ class _AuthScreenState extends State<AuthScreen> {
                 controller: _phoneCtrl,
                 keyboardType: TextInputType.phone,
                 onChanged: (_) => setState(() => _error = null),
-                decoration: inputStyle('e.g. 0794363801'),
+                decoration: inputStyle('e.g. +254 712 345 678'),
               ),
               const SizedBox(height: 12),
               const Text('Password',
@@ -984,8 +909,7 @@ class HomeScreen extends StatefulWidget {
 }
 
 class _HomeScreenState extends State<HomeScreen> {
-  int _tab = 0;
-  bool _showReferCard = false;
+  int _tab = 0; // 0 = Home, 1 = Loans, 2 = Referral, 3 = Profile
   String? _generatedLink;
 
   ApprovalStatus get _currentStatus {
@@ -999,8 +923,8 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> _pickAvatar() async {
-    final picked = await pickImageSafe();
-    final path = picked?['path'];
+    final res = await FilePicker.pickFiles(type: FileType.image);
+    final path = res?.files.single.path;
     if (path != null && path.isNotEmpty) {
       setState(() => widget.user.profileImagePath = path);
       await widget.onUserChanged(widget.user);
@@ -1026,49 +950,6 @@ class _HomeScreenState extends State<HomeScreen> {
   String get _referralLink =>
       _generatedLink ??
       buildReferralLink(widget.config.referralBaseLink, widget.user.phoneNumber);
-
-  void _openLegalSheet(String title, String body) {
-    showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
-      ),
-      builder: (ctx) => Padding(
-        padding: const EdgeInsets.all(20),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              title,
-              style: const TextStyle(
-                  fontSize: 18, fontWeight: FontWeight.bold, color: kNavy),
-            ),
-            const SizedBox(height: 12),
-            Text(
-              body,
-              style: const TextStyle(
-                  fontSize: 14, color: Colors.black87, height: 1.5),
-            ),
-            const SizedBox(height: 18),
-            SizedBox(
-              width: double.infinity,
-              height: 44,
-              child: ElevatedButton(
-                onPressed: () => Navigator.pop(ctx),
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: kNavy,
-                  foregroundColor: Colors.white,
-                ),
-                child: const Text('Close'),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -1158,15 +1039,17 @@ class _HomeScreenState extends State<HomeScreen> {
                             fontWeight: FontWeight.bold,
                           ),
                         ),
-                        const SizedBox(height: 6),
-                        Text(
-                          'Referral Amount: +\$${widget.user.referralEarningsUsd.toStringAsFixed(2)} (${widget.user.successfulReferrals} referral(s) • \$${kReferralBonusUsd.toStringAsFixed(2)} each)',
-                          style: const TextStyle(
-                            color: kGreen,
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
+                        if (widget.user.referralEarningsUsd > 0) ...[
+                          const SizedBox(height: 4),
+                          Text(
+                            'Includes +\$${widget.user.referralEarningsUsd.toStringAsFixed(2)} (${widget.user.successfulReferrals} referral(s))',
+                            style: const TextStyle(
+                              color: kGreen,
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                            ),
                           ),
-                        ),
+                        ],
                       ],
                     ),
                   ),
@@ -1212,128 +1095,6 @@ class _HomeScreenState extends State<HomeScreen> {
                       ),
                     ),
                   ),
-                  const SizedBox(height: 12),
-                  SizedBox(
-                    width: double.infinity,
-                    height: 48,
-                    child: ElevatedButton.icon(
-                      onPressed: () {
-                        setState(() {
-                          _showReferCard = !_showReferCard;
-                          _generatedLink ??= buildReferralLink(
-                            widget.config.referralBaseLink,
-                            widget.user.phoneNumber,
-                          );
-                        });
-                      },
-                      icon: const Icon(Icons.card_giftcard, color: Colors.white),
-                      label: const Text(
-                        'Refer a Friend',
-                        style: TextStyle(
-                          color: Colors.white,
-                          fontWeight: FontWeight.bold,
-                          fontSize: 14,
-                        ),
-                      ),
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: kGreen,
-                        shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(10)),
-                      ),
-                    ),
-                  ),
-                  if (_showReferCard) ...[
-                    const SizedBox(height: 12),
-                    Container(
-                      width: double.infinity,
-                      padding: const EdgeInsets.all(14),
-                      decoration: BoxDecoration(
-                        color: Colors.white,
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: kBorderGray),
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'Refer and earn \$${kReferralBonusUsd.toStringAsFixed(2)} per successful person',
-                            style: const TextStyle(
-                              fontWeight: FontWeight.bold,
-                              color: kNavy,
-                              fontSize: 14,
-                            ),
-                          ),
-                          const SizedBox(height: 8),
-                          Container(
-                            width: double.infinity,
-                            padding: const EdgeInsets.all(10),
-                            decoration: BoxDecoration(
-                              color: kBgLight,
-                              borderRadius: BorderRadius.circular(8),
-                              border: Border.all(color: kBorderGray),
-                            ),
-                            child: SelectableText(
-                              _referralLink,
-                              style:
-                                  const TextStyle(color: kNavy, fontSize: 13),
-                            ),
-                          ),
-                          const SizedBox(height: 10),
-                          SizedBox(
-                            width: double.infinity,
-                            height: 42,
-                            child: ElevatedButton.icon(
-                              onPressed: () async {
-                                await Clipboard.setData(
-                                  ClipboardData(text: _referralLink),
-                                );
-                                if (!context.mounted) return;
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  const SnackBar(
-                                      content: Text('Referral link copied.')),
-                                );
-                              },
-                              icon: const Icon(Icons.copy, size: 18),
-                              label: const Text('Copy Link'),
-                              style: ElevatedButton.styleFrom(
-                                backgroundColor: kNavy,
-                                foregroundColor: Colors.white,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                  const SizedBox(height: 16),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      TextButton(
-                        onPressed: () => _openLegalSheet(
-                          'Privacy Policy',
-                          'Payvex Loan protects your personal information, contact details, ID verification records, and loan application data. Information is used strictly for loan review, account verification, and fraud prevention.',
-                        ),
-                        child: const Text(
-                          'Privacy Policy',
-                          style: TextStyle(
-                              color: kNavy, fontWeight: FontWeight.w600),
-                        ),
-                      ),
-                      const Text('•', style: TextStyle(color: Colors.grey)),
-                      TextButton(
-                        onPressed: () => _openLegalSheet(
-                          'Terms and Conditions',
-                          'By applying for a loan on Payvex Loan, you confirm that all submitted details are accurate. Submitted applications remain Waiting for approval until reviewed by an administrator. Referral rewards of \$0.89 are credited per successful referred applicant.',
-                        ),
-                        child: const Text(
-                          'Terms and Conditions',
-                          style: TextStyle(
-                              color: kNavy, fontWeight: FontWeight.w600),
-                        ),
-                      ),
-                    ],
-                  ),
                 ],
               ),
             )
@@ -1356,7 +1117,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                   const TextStyle(fontWeight: FontWeight.bold),
                             ),
                             subtitle: Text(
-                                '${item.bankName} • ${item.durationDays} days • Feedback: ${statusLabel(item.status)}'),
+                                '${item.bankName} • ${item.durationDays} days'),
                             trailing: Text(
                               statusLabel(item.status),
                               style: TextStyle(
@@ -1372,91 +1133,197 @@ class _HomeScreenState extends State<HomeScreen> {
                         );
                       },
                     )
-              : Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: Column(
-                    children: [
-                      Card(
-                        color: Colors.white,
-                        child: ListTile(
-                          leading: _avatar(radius: 22),
-                          title: Text(widget.user.fullName,
-                              style:
-                                  const TextStyle(fontWeight: FontWeight.bold)),
-                          subtitle: Text(widget.user.phoneNumber),
-                          trailing: Text(
-                            statusLabel(status),
-                            style: TextStyle(
-                              fontWeight: FontWeight.bold,
-                              color: status == ApprovalStatus.approved
-                                  ? kGreen
-                                  : status == ApprovalStatus.rejected
-                                      ? Colors.red
-                                      : Colors.amber.shade800,
-                            ),
-                          ),
+              : _tab == 2
+                  ? SingleChildScrollView(
+                      padding: const EdgeInsets.all(16),
+                      child: Container(
+                        padding: const EdgeInsets.all(18),
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(color: kBorderGray),
                         ),
-                      ),
-                      if (widget.user.isAdmin) ...[
-                        const SizedBox(height: 12),
-                        SizedBox(
-                          width: double.infinity,
-                          height: 48,
-                          child: ElevatedButton.icon(
-                            onPressed: () async {
-                              await Navigator.push(
-                                context,
-                                MaterialPageRoute(
-                                  builder: (_) => AdminScreen(
-                                    applications: widget.applications,
-                                    config: widget.config,
-                                    onConfigChanged: widget.onConfigChanged,
-                                    onDecisionChanged: () async {
-                                      if (mounted) setState(() {});
-                                      await LocalStore.saveApps(
-                                          widget.applications);
-                                    },
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Text(
+                              'Referral Link',
+                              style: TextStyle(
+                                  fontSize: 20,
+                                  fontWeight: FontWeight.bold,
+                                  color: kNavy),
+                            ),
+                            const SizedBox(height: 6),
+                            Text(
+                              'Generate your referral link. When someone creates an account using your link, +\$${kReferralBonusUsd.toStringAsFixed(2)} USD is added to your amount.',
+                              style: const TextStyle(
+                                  color: Colors.black54, fontSize: 13),
+                            ),
+                            const SizedBox(height: 14),
+                            Container(
+                              width: double.infinity,
+                              padding: const EdgeInsets.all(12),
+                              decoration: BoxDecoration(
+                                color: kBgLight,
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(color: kBorderGray),
+                              ),
+                              child: SelectableText(
+                                _referralLink,
+                                style: const TextStyle(
+                                    color: kNavy, fontSize: 13),
+                              ),
+                            ),
+                            const SizedBox(height: 12),
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: SizedBox(
+                                    height: 46,
+                                    child: OutlinedButton(
+                                      onPressed: () {
+                                        setState(() {
+                                          _generatedLink = buildReferralLink(
+                                            widget.config.referralBaseLink,
+                                            widget.user.phoneNumber,
+                                          );
+                                        });
+                                        ScaffoldMessenger.of(context)
+                                            .showSnackBar(
+                                          const SnackBar(
+                                              content: Text(
+                                                  'Referral link generated.')),
+                                        );
+                                      },
+                                      child: const Text('Generate Link'),
+                                    ),
                                   ),
                                 ),
-                              );
-                              if (mounted) setState(() {});
-                            },
-                            icon: const Icon(Icons.admin_panel_settings,
-                                color: Colors.white),
-                            label: const Text(
-                              'Admin Dashboard',
-                              style: TextStyle(
-                                  color: Colors.white,
-                                  fontWeight: FontWeight.bold),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: SizedBox(
+                                    height: 46,
+                                    child: ElevatedButton(
+                                      onPressed: () async {
+                                        await Clipboard.setData(
+                                          ClipboardData(text: _referralLink),
+                                        );
+                                        if (!context.mounted) return;
+                                        ScaffoldMessenger.of(context)
+                                            .showSnackBar(
+                                          const SnackBar(
+                                              content:
+                                                  Text('Referral link copied.')),
+                                        );
+                                      },
+                                      style: ElevatedButton.styleFrom(
+                                        backgroundColor: kGreen,
+                                        foregroundColor: Colors.white,
+                                      ),
+                                      child: const Text('Copy Link'),
+                                    ),
+                                  ),
+                                ),
+                              ],
                             ),
-                            style: ElevatedButton.styleFrom(
-                              backgroundColor: kNavy,
-                              shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(10)),
+                            const SizedBox(height: 16),
+                            Text(
+                              'Referrals: ${widget.user.successfulReferrals}  •  Bonus: +\$${widget.user.referralEarningsUsd.toStringAsFixed(2)} USD',
+                              style: const TextStyle(
+                                  fontWeight: FontWeight.bold, color: kNavy),
                             ),
-                          ),
-                        ),
-                      ],
-                      const SizedBox(height: 14),
-                      SizedBox(
-                        width: double.infinity,
-                        height: 46,
-                        child: OutlinedButton(
-                          onPressed: () => Navigator.pop(context),
-                          child: const Text('Log Out',
-                              style: TextStyle(color: Colors.red)),
+                          ],
                         ),
                       ),
-                    ],
-                  ),
-                ),
+                    )
+                  : Padding(
+                      padding: const EdgeInsets.all(16),
+                      child: Column(
+                        children: [
+                          Card(
+                            color: Colors.white,
+                            child: ListTile(
+                              leading: _avatar(radius: 22),
+                              title: Text(widget.user.fullName,
+                                  style: const TextStyle(
+                                      fontWeight: FontWeight.bold)),
+                              subtitle: Text(widget.user.phoneNumber),
+                              trailing: Text(
+                                statusLabel(status),
+                                style: TextStyle(
+                                  fontWeight: FontWeight.bold,
+                                  color: status == ApprovalStatus.approved
+                                      ? kGreen
+                                      : status == ApprovalStatus.rejected
+                                          ? Colors.red
+                                          : Colors.amber.shade800,
+                                ),
+                              ),
+                            ),
+                          ),
+                          if (widget.user.isAdmin) ...[
+                            const SizedBox(height: 12),
+                            SizedBox(
+                              width: double.infinity,
+                              height: 48,
+                              child: ElevatedButton.icon(
+                                onPressed: () async {
+                                  await Navigator.push(
+                                    context,
+                                    MaterialPageRoute(
+                                      builder: (_) => AdminScreen(
+                                        applications: widget.applications,
+                                        config: widget.config,
+                                        onConfigChanged: widget.onConfigChanged,
+                                        onDecisionChanged: () async {
+                                          if (mounted) setState(() {});
+                                          await LocalStore.saveApps(
+                                              widget.applications);
+                                        },
+                                      ),
+                                    ),
+                                  );
+                                  if (mounted) setState(() {});
+                                },
+                                icon: const Icon(Icons.admin_panel_settings,
+                                    color: Colors.white),
+                                label: const Text(
+                                  'Admin Dashboard',
+                                  style: TextStyle(
+                                      color: Colors.white,
+                                      fontWeight: FontWeight.bold),
+                                ),
+                                style: ElevatedButton.styleFrom(
+                                  backgroundColor: kNavy,
+                                  shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(10)),
+                                ),
+                              ),
+                            ),
+                          ],
+                          const SizedBox(height: 14),
+                          SizedBox(
+                            width: double.infinity,
+                            height: 46,
+                            child: OutlinedButton(
+                              onPressed: () => Navigator.pop(context),
+                              child: const Text('Log Out',
+                                  style: TextStyle(color: Colors.red)),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
       bottomNavigationBar: BottomNavigationBar(
         currentIndex: _tab,
+        type: BottomNavigationBarType.fixed,
         selectedItemColor: kNavy,
         onTap: (i) => setState(() => _tab = i),
         items: const [
           BottomNavigationBarItem(icon: Icon(Icons.home), label: 'Home'),
           BottomNavigationBarItem(icon: Icon(Icons.description), label: 'Loans'),
+          BottomNavigationBarItem(
+              icon: Icon(Icons.card_giftcard), label: 'Referral'),
           BottomNavigationBarItem(icon: Icon(Icons.person), label: 'Profile'),
         ],
       ),
@@ -1566,7 +1433,7 @@ class _LoanFormScreenState extends State<LoanFormScreen> {
     final y = int.tryParse(raw.substring(0, 4)) ?? 0;
     final m = int.tryParse(raw.substring(4, 6)) ?? 0;
     final d = int.tryParse(raw.substring(6, 8)) ?? 0;
-    return y >= 1900 &&
+    return y >= 1920 &&
         y <= DateTime.now().year &&
         m >= 1 &&
         m <= 12 &&
@@ -1646,12 +1513,11 @@ class _LoanFormScreenState extends State<LoanFormScreen> {
   }
 
   Future<void> _pickDoc(ValueChanged<String> done) async {
-    final picked = await pickImageSafe();
-    final name = picked?['name'];
-    if (name != null && name.isNotEmpty) {
+    final res = await FilePicker.pickFiles(type: FileType.image);
+    if (res != null && res.files.single.name.isNotEmpty) {
       setState(() {
         _error = null;
-        done(name);
+        done(res.files.single.name);
       });
     }
   }
@@ -1662,9 +1528,7 @@ class _LoanFormScreenState extends State<LoanFormScreen> {
       setState(() => _error = err);
       return;
     }
-    if (_submitting) {
-      return;
-    }
+    if (_submitting) return;
     setState(() {
       _submitting = true;
       _error = null;
@@ -1712,15 +1576,12 @@ class _LoanFormScreenState extends State<LoanFormScreen> {
       selfieFileName: _selfie ?? 'N/A',
       agreementAccepted: _agreed,
       pinCode: _pinCtrl.text.trim(),
-      referredByCode: widget.user.referredByCode,
       extraDetails: extra,
       status: ApprovalStatus.submittedPendingReview,
     );
 
     await widget.onSubmit(rec);
-    if (!mounted) {
-      return;
-    }
+    if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(content: Text('Submitted: Waiting for approval')),
     );
@@ -2067,171 +1928,6 @@ class _AdminScreenState extends State<AdminScreen> {
     super.dispose();
   }
 
-  void _showApplicationDetails(LoanApplicationRecord app) {
-    showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
-      ),
-      builder: (ctx) => DraggableScrollableSheet(
-        expand: false,
-        initialChildSize: 0.78,
-        maxChildSize: 0.92,
-        builder: (_, controller) => ListView(
-          controller: controller,
-          padding: const EdgeInsets.all(18),
-          children: [
-            Text(
-              '${app.fullName} (${app.applicationId})',
-              style: const TextStyle(
-                  fontSize: 18, fontWeight: FontWeight.bold, color: kNavy),
-            ),
-            const SizedBox(height: 4),
-            Text(
-              'Status: ${statusLabel(app.status)}',
-              style: TextStyle(
-                fontWeight: FontWeight.bold,
-                color: app.status == ApprovalStatus.approved
-                    ? kGreen
-                    : app.status == ApprovalStatus.rejected
-                        ? Colors.red
-                        : Colors.amber.shade800,
-              ),
-            ),
-            const Divider(height: 20),
-            _detailRow('Account Name', app.accountName),
-            _detailRow('Account Phone', app.accountPhone),
-            _detailRow('Full Name', app.fullName),
-            _detailRow('Date of Birth', app.dateOfBirth),
-            _detailRow('Gender', app.gender),
-            _detailRow('Phone Number', app.phoneNumber),
-            _detailRow('Email', app.email),
-            _detailRow('Country / City', '${app.country}, ${app.city}'),
-            _detailRow('Postal Code', app.postalCode),
-            _detailRow('Employment', app.employmentStatus),
-            _detailRow('Employer / Business', app.employerOrBusiness),
-            _detailRow('Monthly Income', '\$${app.monthlyIncome}'),
-            _detailRow('Emergency Contact',
-                '${app.emergencyContactName} (${app.emergencyContactPhone})'),
-            _detailRow('Relationship', app.relationship),
-            _detailRow(
-                'Loan Amount', '\$${app.loanAmountUsd.toStringAsFixed(2)}'),
-            _detailRow('Duration', '${app.durationDays} days'),
-            _detailRow('Loan Purpose', app.loanPurpose),
-            _detailRow('Bank Country', app.bankCountry),
-            _detailRow('Bank Name', app.bankName),
-            _detailRow('Account Holder', app.accountHolderName),
-            _detailRow('Account / IBAN', app.accountNumberOrIban),
-            _detailRow('SWIFT / Routing', app.swiftOrRouting),
-            _detailRow('ID Type', app.idType),
-            _detailRow('Front ID', app.frontIdFileName),
-            _detailRow('Back ID', app.backIdFileName),
-            _detailRow('Selfie', app.selfieFileName),
-            _detailRow('Referred By', app.referredByCode ?? 'None'),
-            ...app.extraDetails.entries
-                .map((e) => _detailRow(e.key, e.value)),
-            const SizedBox(height: 16),
-            Row(
-              children: [
-                Expanded(
-                  child: ElevatedButton(
-                    onPressed: () async {
-                      setState(() => app.status = ApprovalStatus.approved);
-                      await widget.onDecisionChanged();
-                      if (ctx.mounted) Navigator.pop(ctx);
-                    },
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: kGreen,
-                      foregroundColor: Colors.white,
-                    ),
-                    child: const Text('Approve'),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: ElevatedButton(
-                    onPressed: () async {
-                      setState(() => app.status = ApprovalStatus.rejected);
-                      await widget.onDecisionChanged();
-                      if (ctx.mounted) Navigator.pop(ctx);
-                    },
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: Colors.red,
-                      foregroundColor: Colors.white,
-                    ),
-                    child: const Text('Reject'),
-                  ),
-                ),
-              ],
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _detailRow(String label, String value) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          SizedBox(
-            width: 135,
-            child: Text(
-              '$label:',
-              style: const TextStyle(
-                  fontWeight: FontWeight.w600, color: Colors.black54),
-            ),
-          ),
-          Expanded(
-            child: Text(
-              value.isEmpty ? 'N/A' : value,
-              style: const TextStyle(fontWeight: FontWeight.w600, color: kNavy),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Future<void> _editDetail(CustomDetailItem item) async {
-    final titleCtrl = TextEditingController(text: item.title);
-    final valCtrl = TextEditingController(text: item.value);
-    await showDialog<void>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Edit Detail'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(controller: titleCtrl, decoration: inputStyle('Title')),
-            const SizedBox(height: 10),
-            TextField(
-                controller: valCtrl, decoration: inputStyle('Default / Hint')),
-          ],
-        ),
-        actions: [
-          TextButton(
-              onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
-          ElevatedButton(
-            onPressed: () async {
-              if (titleCtrl.text.trim().isEmpty) return;
-              setState(() {
-                item.title = titleCtrl.text.trim();
-                item.value = valCtrl.text.trim();
-              });
-              await widget.onConfigChanged(widget.config);
-              if (ctx.mounted) Navigator.pop(ctx);
-            },
-            child: const Text('Update'),
-          ),
-        ],
-      ),
-    );
-  }
-
   Future<void> _addDetail() async {
     final titleCtrl = TextEditingController();
     final valCtrl = TextEditingController();
@@ -2289,10 +1985,9 @@ class _AdminScreenState extends State<AdminScreen> {
                       color: Colors.white,
                       margin: const EdgeInsets.only(bottom: 12),
                       child: ListTile(
-                        onTap: () => _showApplicationDetails(app),
                         title: Text('${app.fullName} (${app.applicationId})'),
                         subtitle: Text(
-                            '\$${app.loanAmountUsd.toStringAsFixed(2)} • ${statusLabel(app.status)} • Tap for all details'),
+                            '\$${app.loanAmountUsd.toStringAsFixed(2)} • ${statusLabel(app.status)}'),
                         trailing: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
@@ -2323,7 +2018,7 @@ class _AdminScreenState extends State<AdminScreen> {
           : ListView(
               padding: const EdgeInsets.all(16),
               children: [
-                const Text('Set App / Referral Link to Share & Copy',
+                const Text('Edit Referral Link',
                     style:
                         TextStyle(fontWeight: FontWeight.bold, color: kNavy)),
                 const SizedBox(height: 8),
@@ -2351,7 +2046,7 @@ class _AdminScreenState extends State<AdminScreen> {
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    const Text('Application Form Custom Details',
+                    const Text('Custom Details',
                         style: TextStyle(
                             fontWeight: FontWeight.bold, color: kNavy)),
                     ElevatedButton(
@@ -2362,21 +2057,12 @@ class _AdminScreenState extends State<AdminScreen> {
                   (d) => ListTile(
                     title: Text(d.title),
                     subtitle: Text(d.value),
-                    trailing: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        IconButton(
-                          icon: const Icon(Icons.edit, color: kNavy),
-                          onPressed: () => _editDetail(d),
-                        ),
-                        IconButton(
-                          icon: const Icon(Icons.delete, color: Colors.red),
-                          onPressed: () async {
-                            setState(() => widget.config.customDetails.remove(d));
-                            await widget.onConfigChanged(widget.config);
-                          },
-                        ),
-                      ],
+                    trailing: IconButton(
+                      icon: const Icon(Icons.delete, color: Colors.red),
+                      onPressed: () async {
+                        setState(() => widget.config.customDetails.remove(d));
+                        await widget.onConfigChanged(widget.config);
+                      },
                     ),
                   ),
                 ),
