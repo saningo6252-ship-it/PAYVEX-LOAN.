@@ -50,6 +50,9 @@ jobs:
       - name: Check lib/main.dart has PayvexLoanApp
         run: grep -q "PayvexLoanApp" lib/main.dart
 
+      - name: Analyze Dart code
+        run: flutter analyze
+
       - name: Build release APK
         run: flutter build apk --release
 
