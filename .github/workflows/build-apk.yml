@@ -39,11 +39,16 @@ jobs:
       - name: Install dependencies
         run: flutter pub get
 
-      - name: Create Android project files
-        run: flutter create --platforms=android --overwrite .
+      - name: Create Android project files if missing
+        run: |
+          if [ ! -f "android/app/build.gradle" ] && [ ! -f "android/app/build.gradle.kts" ]; then
+            cp lib/main.dart /tmp/main_backup.dart
+            flutter create --platforms=android .
+            cp /tmp/main_backup.dart lib/main.dart
+          fi
 
-      - name: Verify android folder exists
-        run: ls -la android/app
+      - name: Check lib/main.dart has PayvexLoanApp
+        run: grep -q "PayvexLoanApp" lib/main.dart
 
       - name: Build release APK
         run: flutter build apk --release
