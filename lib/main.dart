@@ -1014,7 +1014,7 @@ class _HomeScreenState extends State<HomeScreen> {
       onTap: _pickAvatar,
       child: CircleAvatar(
         radius: radius,
-        backgroundColor: Colors.white.withOpacity(0.18),
+        backgroundColor: Colors.white.withValues(alpha: 0.18),
         backgroundImage: hasImg ? FileImage(File(p)) : null,
         child: !hasImg
             ? Icon(Icons.add_a_photo, color: Colors.white, size: radius * 0.85)
@@ -1130,7 +1130,7 @@ class _HomeScreenState extends State<HomeScreen> {
                               padding: const EdgeInsets.symmetric(
                                   horizontal: 10, vertical: 4),
                               decoration: BoxDecoration(
-                                color: Colors.white.withOpacity(0.14),
+                                color: Colors.white.withValues(alpha: 0.14),
                                 borderRadius: BorderRadius.circular(20),
                               ),
                               child: Text(
@@ -1819,7 +1819,7 @@ class _LoanFormScreenState extends State<LoanFormScreen> {
             const SizedBox(height: 10),
             const Text('Gender'),
             DropdownButtonFormField<String>(
-              value: _gender,
+              initialValue: _gender,
               decoration: inputStyle('Select gender'),
               items: const [
                 DropdownMenuItem(value: 'Male', child: Text('Male')),
@@ -1863,7 +1863,7 @@ class _LoanFormScreenState extends State<LoanFormScreen> {
             const SizedBox(height: 12),
             const Text('Employment Status'),
             DropdownButtonFormField<String>(
-              value: _employment,
+              initialValue: _employment,
               decoration: inputStyle('Select status'),
               items: const [
                 DropdownMenuItem(value: 'Employed', child: Text('Employed')),
@@ -1918,7 +1918,7 @@ class _LoanFormScreenState extends State<LoanFormScreen> {
             ),
             const Text('Duration'),
             DropdownButtonFormField<int>(
-              value: _days,
+              initialValue: _days,
               decoration: inputStyle('Duration'),
               items: const [
                 DropdownMenuItem(value: 14, child: Text('14 days')),
@@ -1965,7 +1965,7 @@ class _LoanFormScreenState extends State<LoanFormScreen> {
                     fontSize: 20, fontWeight: FontWeight.bold, color: kNavy)),
             const SizedBox(height: 12),
             DropdownButtonFormField<String>(
-              value: _idType,
+              initialValue: _idType,
               decoration: inputStyle('Select ID type'),
               items: const [
                 DropdownMenuItem(
