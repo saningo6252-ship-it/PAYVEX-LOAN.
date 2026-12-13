@@ -1,3 +1,54 @@
+name: Build Payvex Loan APK
+
+on:
+  push:
+    branches: [ "main" ]
+  workflow_dispatch:
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          cache: true
+
+      - name: Cache Gradle and Pub
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+            ~/.pub-cache
+          key: payvex-gradle-pub-${{ runner.os }}-${{ hashFiles('**/pubspec.lock', '**/*.gradle*', '**/gradle-wrapper.properties') }}
+          restore-keys: |
+            payvex-gradle-pub-${{ runner.os }}-
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Create Android project files if missing
+        run: |
+          if [ ! -f "android/app/build.gradle" ] && [ ! -f "android/app/build.gradle.kts" ]; then
+            flutter create --platforms=android .
+          fi
+
+      - name: Write clean lib/main.dart and test
+        run: |
+          mkdir -p lib test
+          cat <<'EOF' > lib/main.dart
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -2447,3 +2498,28 @@ InputDecoration inputStyle(String hint) {
     ),
   );
 }
+EOF
+
+          cat <<'EOF' > test/widget_test.dart
+import 'package:flutter_test/flutter_test.dart';
+import 'package:payvex_loan/main.dart';
+
+void main() {
+  testWidgets('PayvexLoanApp smoke test', (WidgetTester tester) async {
+    await tester.pumpWidget(const PayvexLoanApp());
+    expect(find.text('PAYVEX LOAN'), findsOneWidget);
+  });
+}
+EOF
+
+      - name: Analyze Dart code
+        run: flutter analyze
+
+      - name: Build release APK
+        run: flutter build apk --release
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: payvex-loan-release-apk
+          path: build/app/outputs/flutter-apk/app-release.apk
